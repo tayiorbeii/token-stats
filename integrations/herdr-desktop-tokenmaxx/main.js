@@ -110,6 +110,11 @@ export default class TokenmaxxMod extends View {
     return props()?.ccstatBin || "ccstat";
   }
 
+  // A Herdr machine name: run ccstat there instead of on the computer showing the window.
+  machine() {
+    return props()?.machine || null;
+  }
+
   refresh(cx, { live = false, checkAlerts = true, forceAlert = false } = {}) {
     const seq = ++this.fetchSeq;
     this.loading = true;
@@ -121,7 +126,8 @@ export default class TokenmaxxMod extends View {
       let errMsg = null;
 
       try {
-        if (!live) {
+        // ccstat keeps its own short cache, so a remote machine skips this local file and asks ccstat directly.
+        if (!live && !this.machine()) {
           const userHome = home().replace(/\\/g, "/").replace(/\/$/, "");
           const platform = window()?.platform;
           const candidates =
@@ -150,7 +156,7 @@ export default class TokenmaxxMod extends View {
 
         if (!parsed) {
           const args = live ? ["quota", "--json", "--no-cache"] : ["quota", "--json"];
-          const res = await exec(this.ccstatBin(), args, { timeout: 15_000 });
+          const res = await exec(this.ccstatBin(), args, { timeout: 15_000, on: this.machine() });
           if (res.code === 0 && res.stdout) {
             parsed = parseQuotaSnapshot(res.stdout, Date.now());
           } else {
@@ -208,7 +214,7 @@ export default class TokenmaxxMod extends View {
   openDetails() {
     openOverlay({
       mod: "tokenmaxx",
-      props: { view: "overlay", ccstatBin: this.ccstatBin() },
+      props: { view: "overlay", ccstatBin: this.ccstatBin(), machine: this.machine() },
       kind: "dialog",
       width: 740,
       height: 540,
