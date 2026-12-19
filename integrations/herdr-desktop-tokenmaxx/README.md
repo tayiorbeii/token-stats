@@ -55,6 +55,8 @@ herdr-app do layout.switch '{"name":"main-tokenmaxx"}'
 
 > Note: On macOS/Linux/Windows, if `ccstat` is installed outside the default GUI `PATH`, pass `"ccstatBin": "/abs/path/to/ccstat"` in `layout-snippet.json` `props`.
 
+> To show quota from a machine Herdr Desktop is connected to (for example, agents running on a Linux box while the window runs on a laptop), add `"machine": "<name from herdr-app machines>"` to the block's `props`. ccstat then runs on that machine, which needs `ccstat` installed on its login-shell `PATH` (or set `ccstatBin` to its path there).
+
 ### Provider credentials for a GUI-launched app (CLIProxyAPI and others)
 
 Herdr Desktop's `exec` gets `HOME` and the **login shell's `PATH`**. On macOS, a Finder or Dock launch does **not** inherit other variables exported in `~/.zshrc` or `~/.bashrc`. So a key that lives only in a shell export (for example a CLIProxyAPI management key referenced through `management_key_env`) is invisible to the mod, even though `ccstat quota` works in your terminal.
