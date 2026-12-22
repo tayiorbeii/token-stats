@@ -577,6 +577,7 @@ mod tests {
                 plan_type: Some("pro".to_string()),
                 source: "mock_zai".to_string(),
                 observed_at: now,
+                upstream_provider: None,
                 account_key: None,
             }])
         }
@@ -622,6 +623,7 @@ mod tests {
                     plan_type: None,
                     source: "test_claude".to_string(),
                     observed_at: now,
+                    upstream_provider: None,
                     account_key: None,
                 },
             )
