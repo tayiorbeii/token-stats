@@ -153,6 +153,7 @@ mod tests {
                 account_name: None,
                 account_short: None,
                 account_order: None,
+                upstream_provider: None,
                 account_key: None,
                 pacing: PacingMetrics {
                     time_elapsed_pct: Some(20.0),

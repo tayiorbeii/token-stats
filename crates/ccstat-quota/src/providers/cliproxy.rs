@@ -435,28 +435,38 @@ impl CliproxyQuotaProvider {
             });
         }
 
-        match kind {
-            UpstreamAccountKind::Claude => parse_claude_oauth_usage_json(
-                &inner_body,
-                &provider_name,
-                account_id,
-                Some(hub.label.as_str()),
-                entry.plan_type.as_deref(),
-                source_tag,
-                now,
-                Some(key),
+        let (mut buckets, upstream) = match kind {
+            UpstreamAccountKind::Claude => (
+                parse_claude_oauth_usage_json(
+                    &inner_body,
+                    &provider_name,
+                    account_id,
+                    Some(hub.label.as_str()),
+                    entry.plan_type.as_deref(),
+                    source_tag,
+                    now,
+                    Some(key),
+                )?,
+                QuotaProviderKind::Claude,
             ),
-            UpstreamAccountKind::Codex => parse_codex_wham_usage_json(
-                &inner_body,
-                &provider_name,
-                account_id,
-                Some(hub.label.as_str()),
-                entry.plan_type.as_deref(),
-                source_tag,
-                now,
-                Some(key),
+            UpstreamAccountKind::Codex => (
+                parse_codex_wham_usage_json(
+                    &inner_body,
+                    &provider_name,
+                    account_id,
+                    Some(hub.label.as_str()),
+                    entry.plan_type.as_deref(),
+                    source_tag,
+                    now,
+                    Some(key),
+                )?,
+                QuotaProviderKind::Codex,
             ),
+        };
+        for bucket in &mut buckets {
+            bucket.upstream_provider = Some(upstream);
         }
+        Ok(buckets)
     }
 }
 
@@ -778,6 +788,7 @@ fn parse_codex_wham_usage_json(
             plan_type: plan.clone(),
             source: source.to_string(),
             observed_at: now,
+            upstream_provider: None,
             account_key: None,
         });
     }
@@ -1125,6 +1136,12 @@ mod tests {
             snapshot
                 .buckets
                 .iter()
+                .all(|b| b.upstream_provider == Some(QuotaProviderKind::Claude))
+        );
+        assert!(
+            snapshot
+                .buckets
+                .iter()
                 .all(|b| b.source == "cliproxy_management_v0")
         );
         assert!(
@@ -1224,6 +1241,10 @@ mod tests {
         assert_eq!(outcome.buckets.len(), 1);
         assert_eq!(outcome.buckets[0].id, "cliproxy:hub-one:codex-pool:5h");
         assert_eq!(outcome.buckets[0].source, "cliproxy_management_v8");
+        assert_eq!(
+            outcome.buckets[0].upstream_provider,
+            Some(QuotaProviderKind::Codex)
+        );
         assert_eq!(outcome.buckets[0].plan_type.as_deref(), Some("team"));
 
         assert_eq!(outcome.errors.len(), 1);

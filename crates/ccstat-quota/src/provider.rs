@@ -17,6 +17,9 @@ pub struct RawQuotaBucket {
     pub resets_at: Option<DateTime<Utc>>,
     pub credits_balance: Option<f64>,
     pub plan_type: Option<String>,
+    /// Service behind a proxy source, when the adapter can identify it.
+    #[serde(default)]
+    pub upstream_provider: Option<QuotaProviderKind>,
     /// Stable non-secret account identity (see [`crate::account`]).
     #[serde(default)]
     pub account_key: Option<String>,

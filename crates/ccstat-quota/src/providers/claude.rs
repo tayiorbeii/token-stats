@@ -944,6 +944,7 @@ pub fn parse_claude_oauth_usage_json(
             plan_type: plan.clone(),
             source: source.to_string(),
             observed_at: now,
+            upstream_provider: None,
             account_key: None,
         });
     }
@@ -1138,6 +1139,7 @@ pub fn scan_local_claude_5h_block(
         plan_type: Some("est".to_string()),
         source: CLAUDE_LOCAL_BLOCK_SOURCE.to_string(),
         observed_at: now,
+        upstream_provider: None,
         account_key: None,
     }]
 }
@@ -1207,6 +1209,7 @@ mod tests {
             resets_at: Some(now + chrono::Duration::hours(2)),
             credits_balance: None,
             plan_type: None,
+            upstream_provider: None,
             account_key: key.map(str::to_string),
             source: CLAUDE_OAUTH_SOURCE.to_string(),
             observed_at: now,

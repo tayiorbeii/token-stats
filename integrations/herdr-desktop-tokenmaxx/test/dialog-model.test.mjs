@@ -8,12 +8,14 @@ import test from "node:test";
 import {
   buildVerdicts,
   describeNoData,
+  formatSidebarPills,
   formatDataAge,
   formatResetClock,
   formatResetText,
   groupQuotaByLogin,
   paceTickPct,
   parseQuotaSnapshot,
+  shortProviderLabel,
   sharedTargetConflicts,
   snapshotIsStale,
   toastForSender,
@@ -104,6 +106,49 @@ const outline = (snapshot) =>
       [r.label, r.pool, ...r.caps.map((c) => `cap:${c.model}`)].filter(Boolean).join(" "),
     ),
   }));
+
+test("labels CLIProxy logins by their upstream services and distinguishes peers without exposing login IDs", () => {
+  const proxy = (upstream_provider, account) => ({
+    id: `cliproxy:${account}:7d`,
+    provider: "cliproxy",
+    upstream_provider,
+    account,
+    group: "Demo Hub",
+    window_label: "7d",
+    window_minutes: 10_080,
+    remaining_pct: 95,
+    resets_at: "2026-12-22T20:00:00Z",
+    pacing: { state: "push_hard" },
+  });
+  const snapshot = snapshotOf([
+    proxy("codex", "demo-hub:internal-a"),
+    proxy("claude", "demo-hub:internal-a:2"),
+    proxy("claude", "demo-hub:internal-b"),
+  ]);
+
+  const titles = ["CLIProxy Claude Demo Hub A", "CLIProxy Claude Demo Hub B", "CLIProxy Codex Demo Hub"];
+  assert.deepEqual(groupQuotaByLogin(snapshot).logins.map((row) => row.title).sort(), titles);
+  assert.deepEqual(buildVerdicts(snapshot, NOW_MS).useNow.map((row) => row.title).sort(), titles.map((title) => `${title} · Week`));
+  const codex = snapshot.buckets.find((bucket) => bucket.upstream_provider === "codex");
+  assert.equal(shortProviderLabel({ bucket_id: codex.id }, snapshot.buckets), "cpa:codex Demo Hub");
+  assert.deepEqual(formatSidebarPills(snapshot, 3, NOW_MS).map((row) => row.label).sort(), [
+    "cpa:claude Demo Hub A 7d",
+    "cpa:claude Demo Hub B 7d",
+    "cpa:codex Demo Hub 7d",
+  ]);
+});
+
+test("a blocked Gemini session stays in the breakdown but offers no push advice", () => {
+  const snapshot = snapshotOf([
+    agy("gemini-5h", "Gemini Models", "5h", 95.8, "blocked", "2026-12-20T22:00:00Z"),
+    agy("gemini-weekly", "Gemini Models", "7d", 0.176, "exhausted", "2026-12-25T15:00:00Z"),
+  ]);
+
+  const verdicts = buildVerdicts(snapshot, NOW_MS);
+  assert.deepEqual(verdicts.useNow, []);
+  assert.deepEqual(verdicts.easeOff.map((row) => row.title), ["Antigravity Gemini · Week"]);
+  assert.equal(groupQuotaByLogin(snapshot).logins[0].rows.length, 2);
+});
 
 test("logins come in a fixed order with model caps under their login window", () => {
   assert.deepEqual(outline(snapshotOf(realisticBuckets())), [

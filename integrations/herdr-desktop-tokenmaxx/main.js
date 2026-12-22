@@ -876,7 +876,9 @@ export default class TokenmaxxMod extends View {
           .gap(5)
           .text_size(12)
           .child(div().font_semibold().text_color(t.foreground).child(formatPctText(b.remaining_pct)))
-          .child(div().text_color(t.muted).child(`· ${formatResetText(b, nowMs)}`)),
+          .child(div().text_color(t.muted).child(b.pacing?.state === "blocked"
+            ? "· weekly limit exhausted"
+            : `· ${formatResetText(b, nowMs)}`)),
       );
   }
 

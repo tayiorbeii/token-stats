@@ -172,6 +172,7 @@ impl QuotaEngine {
                     account_name: None,
                     account_short: None,
                     account_order: None,
+                    upstream_provider: raw.upstream_provider,
                     account_key: raw.account_key,
                     source: raw.source,
                     fetched_at: raw.observed_at,
@@ -316,6 +317,7 @@ mod tests {
                 plan_type: None,
                 source: "mock".to_string(),
                 observed_at: self.resets_at - Duration::hours(1),
+                upstream_provider: None,
                 account_key: None,
             }])
         }
@@ -384,6 +386,7 @@ mod tests {
                     plan_type: None,
                     source: "mock".to_string(),
                     observed_at: keyed_now(),
+                    upstream_provider: None,
                     account_key: crate::account::account_key_from_org(
                         "anthropic",
                         self.org,

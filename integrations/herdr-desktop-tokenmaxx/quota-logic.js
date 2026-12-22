@@ -243,12 +243,21 @@ export function accountLetters(index) {
  * An OMP login reads `omp:claude` when a native `claude` bucket is also present.
  */
 export function shortProviderLabel(bucket, peers = null, { compact = false } = {}) {
+  // Alerts refer back to the bucket where ccstat keeps display metadata.
+  if (bucket?.bucket_id) {
+    bucket = peers?.find((peer) => peer.id === bucket.bucket_id) ?? bucket;
+  }
   const prov = String(bucket?.provider || "quota");
   const service = prov === "omp" ? ompService(bucket?.account) : null;
   const named = accountLabel(bucket, { compact });
   let base;
   let acct = "";
-  if (service) {
+  const proxyService = cliproxyService(bucket);
+  if (proxyService) {
+    base = `cpa:${proxyService}`;
+    const label = named ?? cliproxyLoginName(bucket, peers);
+    if (label) acct = ` ${label}`;
+  } else if (service) {
     const peerList = Array.isArray(peers) ? peers : [];
     base = OMP_SERVICE_NAMES[service] ?? service;
     if (peerList.some((p) => p?.provider && p.provider !== "omp" && nativeProviderBase(String(p.provider)) === base)) {
@@ -308,6 +317,27 @@ const LABEL_MINUTES = { daily: 1_440, weekly: 10_080, monthly: 43_200 };
 const WINDOW_UNIT_MINUTES = { m: 1, h: 60, d: 1_440, w: 10_080 };
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function cliproxyService(bucket) {
+  if (bucket?.provider !== "cliproxy") return null;
+  const service = bucket.upstream_provider;
+  return service === "claude" || service === "codex" ? service : null;
+}
+
+function cliproxyHub(bucket) {
+  return String(bucket?.group ?? "").split(" · ")[0].trim();
+}
+
+function cliproxyLoginName(bucket, peers) {
+  const service = cliproxyService(bucket);
+  const hub = cliproxyHub(bucket);
+  const accounts = [...new Set((peers ?? [])
+    .filter((peer) => cliproxyService(peer) === service && cliproxyHub(peer) === hub)
+    .map((peer) => peer.account))].sort(naturalCompare);
+  const index = accounts.indexOf(bucket.account);
+  return [hub, accounts.length > 1 && index >= 0 ? accountLetters(index) : ""]
+    .filter(Boolean).join(" ");
+}
 
 /** The service a bucket's login belongs to (`claude`, `codex`, ...), through OMP's `<upstream>-<id>` accounts. */
 export function serviceFamily(bucket) {
@@ -379,15 +409,17 @@ function lacksResetData(bucket) {
 
 function poolName(bucket) {
   if (isEstimateBucket(bucket)) return "estimate";
+  if (cliproxyService(bucket)) return null;
   const group = typeof bucket?.group === "string" ? bucket.group.trim() : "";
   return group ? group.replace(/\s+models?$/i, "") : null;
 }
 
-function loginName(rep, familyAccounts) {
+function loginName(rep, familyAccounts, peers) {
   const several = familyAccounts.length > 1;
   // ccstat only sets `account_name` from the user's config, so it is always a chosen name.
   const named = accountLabel(rep);
   if (named) return named;
+  if (cliproxyService(rep)) return cliproxyLoginName(rep, peers) || null;
   const account = String(rep?.account ?? "");
   if (!several) {
     return rep?.provider !== "omp" && account && account !== "default" && account !== rep?.provider
@@ -476,8 +508,9 @@ export function groupQuotaByLogin(snapshot) {
   };
   const entries = [...byKey.values()].map((entry) => {
     const rep = entry.rep;
-    const name = loginName(rep, familyAccounts.get(entry.family));
-    const title = familyTitle(entry.family);
+    const name = loginName(rep, familyAccounts.get(entry.family), buckets);
+    const proxyService = cliproxyService(rep);
+    const title = proxyService ? `CLIProxy ${familyTitle(proxyService)}` : familyTitle(entry.family);
     const plan = typeof rep?.plan_type === "string" ? rep.plan_type.trim() : "";
     return {
       key: entry.key,

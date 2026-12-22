@@ -421,6 +421,7 @@ pub fn parse_zai_quota_json(
             plan_type: plan_type.clone(),
             source: ZAI_SOURCE.to_string(),
             observed_at: now,
+            upstream_provider: None,
             account_key: None,
         });
     }

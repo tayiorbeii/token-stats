@@ -615,6 +615,7 @@ mod tests {
                     plan_type: Some("pro".to_string()),
                     source: "mock".to_string(),
                     observed_at: now,
+                    upstream_provider: None,
                     account_key: None,
                 },
                 RawQuotaBucket {
@@ -630,6 +631,7 @@ mod tests {
                     plan_type: Some("pro".to_string()),
                     source: "mock".to_string(),
                     observed_at: now,
+                    upstream_provider: None,
                     account_key: None,
                 },
             ])
@@ -682,6 +684,7 @@ mod tests {
                     account_name: None,
                     account_short: None,
                     account_order: None,
+                    upstream_provider: None,
                     account_key: None,
                     pacing: PacingMetrics {
                         time_elapsed_pct: Some(85.0),
@@ -711,6 +714,7 @@ mod tests {
                     account_name: None,
                     account_short: None,
                     account_order: None,
+                    upstream_provider: None,
                     account_key: None,
                     pacing: PacingMetrics {
                         time_elapsed_pct: None,

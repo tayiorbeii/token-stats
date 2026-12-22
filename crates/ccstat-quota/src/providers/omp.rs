@@ -728,6 +728,7 @@ pub fn parse_omp_usage_json(
                 resets_at,
                 credits_balance,
                 plan_type: plan_type.clone(),
+                upstream_provider: None,
                 account_key: account_key.clone(),
                 source: OMP_SOURCE.to_string(),
                 observed_at: now,

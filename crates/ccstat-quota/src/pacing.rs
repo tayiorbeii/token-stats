@@ -182,7 +182,7 @@ pub fn compute_pacing(
 }
 
 /// Shorter windows in the same subscription pool cannot use quota while its
-/// weekly limit is full. Scoped model pools and estimates are independent.
+/// weekly limit is exhausted. Scoped model pools and estimates are independent.
 pub(crate) fn apply_weekly_limits(buckets: &mut [QuotaBucket]) {
     let full_weeks: Vec<_> = buckets
         .iter()
@@ -190,7 +190,6 @@ pub(crate) fn apply_weekly_limits(buckets: &mut [QuotaBucket]) {
             bucket.is_weekly()
                 && !bucket.is_estimate()
                 && bucket.pacing.state == PacingState::Exhausted
-                && bucket.remaining_pct == 0.0
         })
         .map(|bucket| {
             (
@@ -330,9 +329,36 @@ mod tests {
             account_name: None,
             account_short: None,
             account_order: None,
+            upstream_provider: None,
             account_key: None,
             pacing,
         }
+    }
+
+    #[test]
+    fn nearly_empty_week_blocks_only_shorter_windows_in_the_same_pool() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 22, 20, 0, 0).unwrap();
+        let mut short = make_bucket("gemini-short", "antigravity", 4.0, 60, 300, now);
+        short.group = Some("Gemini Models".into());
+        assert_eq!(short.pacing.state, PacingState::PushHard);
+        let mut week = make_bucket("gemini-week", "antigravity", 99.824, 2_000, 10_080, now);
+        week.group = short.group.clone();
+        assert_eq!(week.pacing.state, PacingState::Exhausted);
+        let mut other_pool = short.clone();
+        other_pool.id = "other-short".into();
+        other_pool.group = Some("Claude and GPT models".into());
+        let mut buckets = [short, week, other_pool];
+
+        apply_weekly_limits(&mut buckets);
+
+        assert_eq!(buckets[0].pacing.state, PacingState::Blocked);
+        assert_eq!(buckets[1].pacing.state, PacingState::Exhausted);
+        assert_eq!(buckets[2].pacing.state, PacingState::PushHard);
+        assert!(
+            !build_alerts(&buckets, now)
+                .iter()
+                .any(|alert| alert.bucket_id == "gemini-short")
+        );
     }
 
     #[test]
