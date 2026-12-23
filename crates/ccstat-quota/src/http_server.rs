@@ -617,6 +617,7 @@ mod tests {
                     observed_at: now,
                     upstream_provider: None,
                     account_key: None,
+                    reset_credits: None,
                 },
                 RawQuotaBucket {
                     id: "codex:default:7d".to_string(),
@@ -633,6 +634,7 @@ mod tests {
                     observed_at: now,
                     upstream_provider: None,
                     account_key: None,
+                    reset_credits: None,
                 },
             ])
         }
@@ -686,6 +688,7 @@ mod tests {
                     account_order: None,
                     upstream_provider: None,
                     account_key: None,
+                    reset_credits: None,
                     pacing: PacingMetrics {
                         time_elapsed_pct: Some(85.0),
                         time_remaining_pct: Some(15.0),
@@ -716,6 +719,7 @@ mod tests {
                     account_order: None,
                     upstream_provider: None,
                     account_key: None,
+                    reset_credits: None,
                     pacing: PacingMetrics {
                         time_elapsed_pct: None,
                         time_remaining_pct: None,

@@ -254,6 +254,7 @@ mod tests {
             account_order: None,
             upstream_provider: None,
             account_key: None,
+            reset_credits: None,
             group: None,
             window_label: "7d".to_string(),
             window_minutes: Some(10_080),

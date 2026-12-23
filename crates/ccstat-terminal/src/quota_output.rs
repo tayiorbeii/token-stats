@@ -374,6 +374,7 @@ mod tests {
                     account_order: None,
                     upstream_provider: None,
                     account_key: None,
+                    reset_credits: None,
                     pacing: PacingMetrics {
                         time_elapsed_pct: Some(94.0),
                         time_remaining_pct: Some(6.0),
@@ -406,6 +407,7 @@ mod tests {
                     account_order: None,
                     upstream_provider: None,
                     account_key: None,
+                    reset_credits: None,
                     pacing: PacingMetrics {
                         time_elapsed_pct: Some(40.0),
                         time_remaining_pct: Some(60.0),
@@ -544,6 +546,7 @@ mod tests {
                     account_order: None,
                     upstream_provider: None,
                     account_key: None,
+                    reset_credits: None,
                     pacing: PacingMetrics {
                         time_elapsed_pct: Some(80.0),
                         time_remaining_pct: Some(20.0),
@@ -574,6 +577,7 @@ mod tests {
                     account_order: None,
                     upstream_provider: None,
                     account_key: None,
+                    reset_credits: None,
                     pacing: PacingMetrics {
                         time_elapsed_pct: None,
                         time_remaining_pct: None,
@@ -633,6 +637,7 @@ mod tests {
                     account_order: None,
                     upstream_provider: None,
                     account_key: None,
+                    reset_credits: None,
                     pacing: PacingMetrics {
                         time_elapsed_pct: Some(80.0),
                         time_remaining_pct: Some(20.0),
@@ -663,6 +668,7 @@ mod tests {
                     account_order: None,
                     upstream_provider: None,
                     account_key: None,
+                    reset_credits: None,
                     pacing: PacingMetrics {
                         time_elapsed_pct: Some(14.0),
                         time_remaining_pct: Some(86.0),
@@ -693,6 +699,7 @@ mod tests {
                     account_order: None,
                     upstream_provider: None,
                     account_key: None,
+                    reset_credits: None,
                     pacing: PacingMetrics {
                         time_elapsed_pct: Some(33.0),
                         time_remaining_pct: Some(67.0),
@@ -753,6 +760,7 @@ mod tests {
                     account_order: None,
                     upstream_provider: None,
                     account_key: None,
+                    reset_credits: None,
                     pacing: PacingMetrics {
                         time_elapsed_pct: Some(80.0),
                         time_remaining_pct: Some(20.0),
@@ -783,6 +791,7 @@ mod tests {
                     account_order: None,
                     upstream_provider: None,
                     account_key: None,
+                    reset_credits: None,
                     pacing: PacingMetrics {
                         time_elapsed_pct: Some(40.0),
                         time_remaining_pct: Some(60.0),

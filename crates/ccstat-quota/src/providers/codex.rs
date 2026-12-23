@@ -266,6 +266,7 @@ fn scan_codex_sessions(
                 observed_at: entry.observed_at,
                 upstream_provider: None,
                 account_key: None,
+                reset_credits: None,
             });
         }
     }

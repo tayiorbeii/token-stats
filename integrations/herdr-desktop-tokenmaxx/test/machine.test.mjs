@@ -31,8 +31,8 @@ const SNAPSHOT = JSON.stringify({
 
 const element = "const el = () => new Proxy(function () {}, { get: () => el, apply: () => el() });";
 const stubs = {
-  "gpui-kit": `${element}\nexport class View {}\nexport const div = el;`,
-  "gpui-base": `${element}\nexport const v_flex = el, h_flex = el, Popup = el, TextareaState = el, Textarea = el;`,
+  "gpui-kit": `${element}\nexport class View {}\nexport const div = el, svg = el;`,
+  "gpui-base": `${element}\nexport const v_flex = el, h_flex = el, Popup = el, TextareaState = el, Textarea = el;\nexport const ScrollHandle = { new: () => ({}) };`,
   herdr: `
 export const host = { props: {}, shared: {}, execs: [], reads: [], overlay: null, toasts: [] };
 export const exec = async (command, args, options) => {

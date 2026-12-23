@@ -4,8 +4,8 @@
 // one-click kickoff prompt copy, and an in-app editor for the kickoff prompt
 // template (shared with Pi and the Herdr TUI plugin through `ccstat quota prompt`).
 
-import { View, div } from "gpui-kit";
-import { v_flex, h_flex, Popup, TextareaState, Textarea } from "gpui-base";
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex, Popup, TextareaState, Textarea, ScrollHandle } from "gpui-base";
 import {
   exec,
   readTextFile,
@@ -26,16 +26,24 @@ import {
 } from "herdr";
 import {
   alertDeliveryPlan,
+  budgetWindow,
   buildKickoffPrompt,
+  buildNoDataDrawer,
+  buildSummary,
   buildVerdicts,
   classifySummary,
-  describeNoData,
+  compareHighlightIds,
+  compareLabel,
+  describeWindowVerdict,
+  describeResetCredits,
   evaluateDesktopAlerts,
   formatDataAge,
   formatPctText,
-  formatResetText,
+  formatResetExact,
+  formatResetsIn,
   formatSidebarPills,
   groupQuotaByLogin,
+  loginScope,
   paceTickPct,
   parseQuotaSnapshot,
   snapshotOutlivedReset,
@@ -47,11 +55,22 @@ import {
   dialogTargetSource,
   targetLabel,
   labelToastForTarget,
+  resetAvailableText,
   stateColorKey,
+  verdictVisible,
 } from "./quota-logic.js";
 
 const ALERT_STORAGE_KEY = "tokenmaxx:desktopAlertState:v1";
 const TARGET_KEY = "tokenmaxx:target";
+// A dialog wider than this (in window px) lays its login cards out in two columns.
+const WIDE_DIALOG_PX = 1000;
+// The last reading per target. Changing the window's state reopens it, and the new copy
+// starts from this instead of "loading…" (a remote machine's read takes seconds).
+const lastReading = new Map();
+const readingKey = (target) => `${target.machine ?? ""}\u0000${target.ccstatBin ?? ""}`;
+
+// A press on a control must not reach the window, which would start a drag.
+const stopPress = (_e, cx) => cx.stop_propagation();
 
 // Cooldown state is kept per machine, so one machine's alert never mutes another's.
 function alertStorageKey(machine) {
@@ -95,8 +114,14 @@ export default class TokenmaxxMod extends View {
     this.promptNote = null;
     this.menuOpen = false;
     this.menuClosedAt = 0;
+    // Model whose cap rows the compare toggle highlights, and the no-reset drawer state.
+    this.compareModel = null;
+    this.drawerOpen = false;
     // The dialog takes the keyboard for R / C / Esc.
     this.handle = cx.focus_handle();
+    // The one scroll region of the dialog, and whether it is wide enough for two login columns.
+    this.scroll = ScrollHandle.new();
+    this.wide = false;
 
     if (checking()) {
       return;
@@ -117,6 +142,7 @@ export default class TokenmaxxMod extends View {
     }
 
     this.lastAlertState = loadPersistedAlertState(this.target().machine);
+    if (!this.isSidebarMode()) this.snapshot = lastReading.get(readingKey(this.target())) ?? null;
 
     cx.timer.every(30_000, (tickCx) => {
       if (this.isSidebarMode()) {
@@ -276,6 +302,7 @@ export default class TokenmaxxMod extends View {
       this.loading = false;
       if (parsed) {
         this.snapshot = parsed;
+        lastReading.set(readingKey(target), parsed);
         this.error = null;
         if (!this.isSidebarMode()) {
           this.loadPromptText(asyncCx);
@@ -558,15 +585,19 @@ export default class TokenmaxxMod extends View {
   }
 
   openDetails() {
-    const own = props() ?? {};
-    openOverlay({
-      mod: "tokenmaxx",
-      // Raw props: the dialog re-validates them, so a bad `machine` errors there too.
-      props: { view: "overlay", ccstatBin: own.ccstatBin ?? null, machine: own.machine ?? null },
-      kind: "dialog",
-      width: 760,
-      height: 700,
-    });
+    // Raw props: the window re-validates them, so a bad `machine` errors there too.
+    openOverlay(budgetWindow(props() ?? {}, "normal"));
+  }
+
+  windowState() {
+    return props()?.windowState ?? "normal";
+  }
+
+  // Reopen this window in place at another state; it keeps its target.
+  setWindowState(state) {
+    const current = this.windowState();
+    const restore = current === "min" ? props()?.restoreState : current;
+    openOverlay(budgetWindow(this.target(), state, restore));
   }
 
   renderSidebarCard(t) {
@@ -730,6 +761,7 @@ export default class TokenmaxxMod extends View {
       .cursor_pointer()
       .hover((s) => s.opacity(0.88))
       .when(Boolean(tooltip), (el) => el.tooltip(tooltip))
+      .on_mouse_down("left", stopPress)
       .on_click(onClick)
       .child(label)
       .when(Boolean(hint), (el) => el.child(div().text_size(10.5).opacity(0.6).child(hint)));
@@ -753,6 +785,7 @@ export default class TokenmaxxMod extends View {
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .tooltip("More actions")
+      .on_mouse_down("left", stopPress)
       .on_click((_e, cx) => {
         // The press that closed the menu from outside lands here too; don't reopen it.
         if (Date.now() - (this.menuClosedAt ?? 0) < 250) return;
@@ -847,141 +880,284 @@ export default class TokenmaxxMod extends View {
       );
   }
 
-  renderWindowRow(t, row, nowMs) {
-    const b = row.bucket;
+  // One window, two lines: name (+ verdict when off pace) over a muted reset line, the bar on
+  // the right half, one right-aligned value. Exact reset time sits in the tooltip.
+  renderMeterRow(t, { b, label, sub, isCap, highlight, resetCredits, nowMs }) {
+    const verdict = describeWindowVerdict(b, { isCap });
+    const exact = formatResetExact(b.resets_in_secs, b.resets_at ?? null, nowMs);
+    const resets = formatResetsIn(b, nowMs);
+    const avail = resetAvailableText(resetCredits, b.pacing?.state);
+    const sub2 = `${resets.charAt(0).toUpperCase()}${resets.slice(1)}${avail ? ` · ${avail}` : ""}`;
     const color = this.tone(t, b.pacing?.state);
-    const label = row.model ? `${row.label} · ${row.model} cap` : row.label;
-    return h_flex()
-      .h(22)
-      .gap(12)
-      .items_center()
-      .child(
-        h_flex()
-          .w(150)
-          .flex_none()
-          .min_w(0)
-          .gap(6)
-          .items_center()
-          .child(div().flex_none().text_size(12.5).text_color(t.foreground).child(label))
-          .when(Boolean(row.pool), (el) =>
-            el.child(div().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(row.pool)),
-          ),
-      )
-      .child(this.renderBar(t, `tm-bar-${b.id}`, b, color, nowMs, 6))
-      .child(
-        h_flex()
-          .w(196)
-          .flex_none()
-          .justify_end()
-          .gap(5)
-          .text_size(12)
-          .child(div().font_semibold().text_color(t.foreground).child(formatPctText(b.remaining_pct)))
-          .child(div().text_color(t.muted).child(b.pacing?.state === "blocked"
-            ? "· weekly limit exhausted"
-            : `· ${formatResetText(b, nowMs)}`)),
-      );
-  }
-
-  renderCapRow(t, cap, nowMs) {
-    const b = cap.bucket;
-    const color = this.tone(t, b.pacing?.state);
-    const empty = b.pacing?.state === "exhausted";
-    return h_flex()
-      .h(18)
-      .gap(12)
-      .items_center()
-      .child(
-        div()
-          .w(150)
-          .flex_none()
-          .pl(14)
-          .truncate()
-          .text_size(11.5)
-          .text_color(empty ? color : t.muted)
-          .child(`↳ ${cap.model} cap`),
-      )
-      .child(this.renderBar(t, `tm-bar-${b.id}`, b, color, nowMs, 3))
-      .child(
-        h_flex()
-          .w(196)
-          .flex_none()
-          .justify_end()
-          .gap(5)
-          .text_size(11.5)
-          .child(div().text_color(empty ? color : t.muted).child(formatPctText(b.remaining_pct)))
-          .child(div().text_color(t.dim).child(`· ${formatResetText(b, nowMs)}`)),
-      );
-  }
-
-  renderLogin(t, login, nowMs) {
+    const small = isCap;
     return v_flex()
-      .gap(3)
+      .py(1)
+      .px(8)
+      .rounded(8)
+      .when(highlight, (el) => el.bg(t.hover))
       .child(
         h_flex()
-          .gap(6)
-          .pb(2)
+          .gap(16)
           .items_center()
-          .text_size(11)
-          .font_semibold()
-          .child(div().text_color(t.muted).child(login.familyTitle.toUpperCase()))
-          .when(Boolean(login.name), (el) =>
-            el
-              .child(div().text_color(t.dim).child("·"))
-              .child(div().text_color(t.foreground).child(login.name)),
+          .child(
+            v_flex()
+              .flex_1()
+              .min_w(0)
+              .gap(1)
+              .child(
+                h_flex()
+                  .gap(8)
+                  .items_baseline()
+                  .child(div().flex_none().text_size(small ? 12 : 13).text_color(small ? t.muted : t.foreground).child(label))
+                  .when(Boolean(sub), (el) =>
+                    el.child(div().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(sub)),
+                  )
+                  .when(verdictVisible(verdict), (el) =>
+                    el.child(
+                      div()
+                        .id(`tm-verdict-${b.id}`)
+                        .flex_none()
+                        .text_size(11.5)
+                        .font_semibold()
+                        .text_color(t[verdict.colorKey] ?? t.muted)
+                        .tooltip(verdict.tip)
+                        .child(verdict.text),
+                    ),
+                  ),
+              )
+              .child(
+                div()
+                  .id(`tm-resets-${b.id}`)
+                  .truncate()
+                  .text_size(11.5)
+                  .text_color(t.dim)
+                  .when(Boolean(exact), (el) => el.tooltip(`Resets ${exact}`))
+                  .child(sub2),
+              ),
           )
-          .child(div().flex_1())
-          .when(Boolean(login.plan), (el) =>
-            el.child(div().font_normal().text_color(t.dim).child(login.plan)),
+          .child(
+            h_flex()
+              .flex_1()
+              .min_w(0)
+              .gap(14)
+              .items_center()
+              .child(this.renderBar(t, `tm-bar-${b.id}`, b, color, nowMs, small ? 4 : 6))
+              .child(
+                div()
+                  .w(64)
+                  .flex_none()
+                  .text_size(small ? 12 : 13)
+                  .font_semibold()
+                  .text_color(small ? t.muted : t.foreground)
+                  .text_right()
+                  .child(b.remaining_pct === null || b.remaining_pct === undefined ? "n/a" : `${formatPctText(b.remaining_pct)} left`),
+              ),
           ),
+      )
+      .when(Boolean(verdict.note), (el) => el.child(div().pt(2).text_size(11).text_color(t.dim).child(verdict.note)));
+  }
+
+  renderPlanBadge(t, plan) {
+    return div()
+      .flex_none()
+      .px(8)
+      .py(2)
+      .rounded_full()
+      .bg(t.raised)
+      .text_size(11)
+      .font_normal()
+      .text_color(t.muted)
+      .child(plan);
+  }
+
+  // Saved-resets pill in a login header: muted count, accent when a usable reset expires soon.
+  renderResetPill(t, login, nowMs) {
+    const info = describeResetCredits(login.resetCredits, nowMs);
+    if (!info) return null;
+    return h_flex()
+      .id(`tm-reset-${login.key}`)
+      .flex_none()
+      .px(8)
+      .py(2)
+      .rounded_full()
+      .border_1()
+      .border_color(info.urgent ? t.accent : t.border)
+      .text_size(11)
+      .text_color(info.urgent ? t.accent : t.muted)
+      .tooltip(info.tip)
+      .child(info.pill);
+  }
+
+  // A login is one rounded card: title-case header with plan and resets, muted scope, its meters.
+  renderLogin(t, login, nowMs, highlighted) {
+    const scope = loginScope(login);
+    return v_flex()
+      .p(10)
+      .gap(2)
+      .rounded(12)
+      .bg(t.surface)
+      .border_1()
+      .border_color(t.border)
+      .child(
+        h_flex()
+          .gap(8)
+          .px(8)
+          .items_center()
+          .child(
+            div()
+              .flex_none()
+              .text_size(14)
+              .font_semibold()
+              .text_color(t.foreground)
+              .child(login.name ? `${login.familyTitle} · ${login.name}` : login.familyTitle),
+          )
+          .when(Boolean(login.plan), (el) => el.child(this.renderPlanBadge(t, login.plan)))
+          .child(
+            div()
+              .flex_1()
+              .min_w(0)
+              .truncate()
+              .text_size(11.5)
+              .text_color(t.dim)
+              .child(scope ?? ""),
+          )
+          .when(Boolean(login.resetCredits), (el) => el.child(this.renderResetPill(t, login, nowMs))),
       )
       .children(
         login.rows.flatMap((row) => [
-          this.renderWindowRow(t, row, nowMs),
-          ...row.caps.map((cap) => this.renderCapRow(t, cap, nowMs)),
+          this.renderMeterRow(t, {
+            b: row.bucket,
+            label: row.model ? `${row.label} · ${row.model} cap` : row.label,
+            sub: row.pool,
+            isCap: Boolean(row.model),
+            highlight: highlighted.has(row.bucket.id),
+            resetCredits: login.resetCredits,
+            nowMs,
+          }),
+          ...row.caps.map((cap) =>
+            this.renderMeterRow(t, {
+              b: cap.bucket,
+              label: `${cap.model} cap`,
+              sub: null,
+              isCap: true,
+              highlight: highlighted.has(cap.bucket.id),
+              resetCredits: login.resetCredits,
+              nowMs,
+            }),
+          ),
         ]),
       );
   }
 
-  renderVerdictCard(t, key, label, color, items, action = null) {
-    const shown = items.slice(0, 3);
+  // Small key to the bar: fill is quota left, tick is even pace.
+  renderLegend(t) {
+    return h_flex()
+      .gap(5)
+      .items_center()
+      .text_size(11)
+      .text_color(t.dim)
+      .child("Bar: quota left")
+      .child("·")
+      .child(div().w(2).h(9).rounded(1).bg(t.foreground).opacity(0.7))
+      .child("time left");
+  }
+
+  // Drawer for windows ccstat cannot pace and cannot date: collapsed until asked for.
+  renderNoDataDrawer(t, drawer) {
     return v_flex()
-      .id(`tm-card-${key}`)
-      .flex_1()
-      .min_w(0)
-      .p(12)
-      .gap(8)
-      .rounded(8)
-      .bg(t.surface)
-      .border_1()
-      .border_color(t.border)
-      .child(div().text_size(10.5).font_semibold().text_color(color).child(label))
+      .gap(4)
+      .child(
+        h_flex()
+          .id("tm-drawer-toggle")
+          .gap(6)
+          .py(3)
+          .items_center()
+          .text_size(11.5)
+          .text_color(t.dim)
+          .cursor_pointer()
+          .hover((s) => s.text_color(t.foreground))
+          .on_click((_e, cx) => {
+            this.drawerOpen = !this.drawerOpen;
+            cx.notify();
+          })
+          .child(this.drawerOpen ? "▾" : "▸")
+          .child(drawer.label),
+      )
+      .when(this.drawerOpen, (el) =>
+        el.children(
+          drawer.items.map((item) => div().pl(16).text_size(11.5).text_color(t.dim).child(item)),
+        ),
+      );
+  }
+
+  // One line per verdict item under small headings; the reason sits in the line's tooltip.
+  renderSummary(t, groups, { base, cols, capModel, comparing }) {
+    const colors = { use: t.ansi2, ease: t.working, cap: t.blocked };
+    return h_flex()
+      .flex_wrap()
+      .gap(16)
+      .items_start()
       .children(
-        shown.map((item) =>
-          h_flex()
-            .gap(8)
-            .items_start()
-            .child(div().mt(5).size(6).flex_none().rounded_full().bg(this.tone(t, item.state)))
+        groups.map((group) =>
+          v_flex()
+            .id(`tm-sum-${group.key}`)
+            .flex_1()
+            .min_w(250)
+            .gap(3)
             .child(
-              v_flex()
-                .flex_1()
-                .min_w(0)
-                .gap(1)
-                .child(
-                  div()
-                    .truncate()
-                    .text_size(12.5)
-                    .font_semibold()
-                    .text_color(t.foreground)
-                    .child(item.title),
-                )
-                .child(div().text_size(11.5).text_color(t.muted).child(item.detail)),
+              h_flex()
+                .gap(8)
+                .items_center()
+                .child(div().text_size(10.5).font_semibold().text_color(colors[group.key]).child(group.label))
+                .when(group.key === "cap" && Boolean(capModel), (el) =>
+                  el.child(
+                    this.button(t, "tm-compare-cap", compareLabel(capModel), {
+                      primary: comparing,
+                      tooltip: `Highlight every login's ${capModel} cap below. Does not switch accounts.`,
+                      onClick: (_e, cx) => {
+                        this.compareModel = comparing ? null : capModel;
+                        cx.notify();
+                      },
+                    }),
+                  ),
+                ),
+            )
+            .children(
+              group.items.map((item) =>
+                h_flex()
+                  .id(`tm-sum-${group.key}-${item.id}`)
+                  .gap(8)
+                  .items_center()
+                  .tooltip(item.tip)
+                  .child(div().size(6).flex_none().rounded_full().bg(this.tone(t, item.state)))
+                  .child(
+                    div().flex_1().min_w(0).truncate().text_size(12).text_color(t.foreground).child(item.text),
+                  )
+                  .child(div().flex_none().text_size(12).text_color(t.muted).child(item.left))
+                  .when(Boolean(item.resetNote), (el) =>
+                    el.child(div().flex_none().text_size(11.5).text_color(t.accent).child(`· ${item.resetNote}`)),
+                  ),
+              ),
+            )
+            .when(group.more > 0, (el) =>
+              el.child(
+                h_flex()
+                  .id(`tm-more-${group.key}`)
+                  .pl(14)
+                  .text_size(11)
+                  .text_color(t.dim)
+                  .cursor_pointer()
+                  .hover((s) => s.text_color(t.foreground))
+                  .tooltip("Scroll to the first of these logins")
+                  .on_click((_e, cx) => {
+                    this.scroll.scroll_to_item(base + Math.floor(Math.max(group.moreLoginIndex, 0) / cols));
+                    cx.notify();
+                  })
+                  .child(`+${group.more} more`),
+              ),
             ),
         ),
-      )
-      .when(items.length > shown.length, (el) =>
-        el.child(div().text_size(11).text_color(t.dim).child(`+${items.length - shown.length} more below`)),
-      )
-      .when(Boolean(action), (el) => el.child(h_flex().pt(2).child(action)));
+      );
   }
 
   renderOverlayView(t) {
@@ -991,7 +1167,10 @@ export default class TokenmaxxMod extends View {
     const { logins, noData } = groupQuotaByLogin(snapshot);
     const verdicts = buildVerdicts(snapshot, nowMs);
     const verdictNote = snapshot ? verdictStatusText(verdicts) : null;
-    const noDataLine = describeNoData(noData);
+    const drawer = buildNoDataDrawer(noData);
+    const capModel = verdicts.modelCap[0]?.model ?? null;
+    const comparing = capModel !== null && this.compareModel === capModel;
+    const highlighted = compareHighlightIds(logins, comparing ? capModel : null);
     const errors = snapshot?.provider_errors ?? [];
     const stale = snapshotIsStale(snapshot, nowMs);
     const ageText = snapshot
@@ -1000,42 +1179,44 @@ export default class TokenmaxxMod extends View {
         ? "could not read ccstat"
         : "loading…";
 
-    const cards = [];
-    if (verdicts.useNow.length > 0) {
-      cards.push(
-        this.renderVerdictCard(
-          t,
-          "use",
-          "USE NOW",
-          t.ansi2,
-          verdicts.useNow,
-          this.button(
-            t,
-            "tm-copy-prompt",
-            this.promptTextLoading ? "Preparing prompt…" : this.copied ? "Copied" : "Copy kickoff prompt",
-            {
-              primary: true,
-              hint: "C",
-              onClick: (_e, cx) => this.copyPrompt(cx),
-            },
-          ),
-        ),
+    const groups = buildSummary(verdicts, logins);
+    const hasSummary = groups.length > 0 || Boolean(verdictNote);
+    const cols = this.wide ? 2 : 1;
+    // Direct children of the scroll region before the first login row: summary (if any), legend.
+    const base = hasSummary ? 2 : 1;
+    const summary = v_flex()
+      .gap(8)
+      .when(groups.length > 0, (el) =>
+        el.child(this.renderSummary(t, groups, { base, cols, capModel, comparing })),
+      )
+      .when(groups.length === 0 && Boolean(verdictNote), (el) =>
+        el.child(div().text_size(12.5).text_color(t.muted).child(verdictNote)),
       );
-    }
-    if (verdicts.easeOff.length > 0) {
-      cards.push(this.renderVerdictCard(t, "ease", "EASE OFF", t.working, verdicts.easeOff));
-    }
-    if (verdicts.modelCap.length > 0) {
-      cards.push(this.renderVerdictCard(t, "cap", "MODEL CAP", t.blocked, verdicts.modelCap));
+    // Login cards sit in rows, one per direct child of the scroll region, so "+N more" can
+    // scroll to a row. Wide dialogs put two cards in a row.
+    const rows = [];
+    for (let i = 0; i < logins.length; i += cols) {
+      const cards = logins.slice(i, i + cols).map((login) => this.renderLogin(t, login, nowMs, highlighted).flex_1().min_w(0));
+      while (cards.length < cols) cards.push(div().flex_1());
+      rows.push(h_flex().gap(10).items_stretch().children(cards));
     }
     // The prompt editor reuses the dialog's button style.
     const actionButton = (id, label, primary, onClick) => this.button(t, id, label, { primary, onClick });
+    // Minimized, the window is its title bar alone.
+    const min = this.windowState() === "min";
 
     return v_flex()
       .id("tokenmaxx-overlay")
       .track_focus(this.handle)
       .on_key_down((e, cx) => this.onOverlayKey(e, cx))
       .size_full()
+      .on_size_change((size, cx) => {
+        const wide = size.width > WIDE_DIALOG_PX;
+        if (wide !== this.wide) {
+          this.wide = wide;
+          cx.notify();
+        }
+      })
       .min_h(0)
       .bg(t.popover)
       .text_size(13)
@@ -1046,6 +1227,7 @@ export default class TokenmaxxMod extends View {
           .pb(12)
           .gap(8)
           .items_center()
+          .child(this.grip(t))
           .child(
             h_flex()
               .flex_1()
@@ -1062,6 +1244,18 @@ export default class TokenmaxxMod extends View {
               ),
           )
           .child(
+            this.button(
+              t,
+              "tm-copy-prompt",
+              this.promptTextLoading ? "Preparing prompt…" : this.copied ? "Copied" : "Copy kickoff prompt",
+              {
+                primary: verdicts.useNow.length > 0,
+                hint: "C",
+                onClick: (_e, cx) => this.copyPrompt(cx),
+              },
+            ),
+          )
+          .child(
             this.button(t, "tm-refresh", this.loading ? "Refreshing…" : "Refresh", {
               hint: "R",
               tooltip: "Ask ccstat for a live read",
@@ -1069,27 +1263,9 @@ export default class TokenmaxxMod extends View {
             }),
           )
           .child(this.renderMoreMenu(t))
-          .when(Boolean(p.overlay), (el) =>
-            el.child(
-              h_flex()
-                .id("tm-close")
-                .flex_none()
-                .w(26)
-                .h(26)
-                .items_center()
-                .justify_center()
-                .rounded(6)
-                .text_size(13)
-                .text_color(t.dim)
-                .cursor_pointer()
-                .hover((s) => s.bg(t.hover).text_color(t.foreground))
-                .tooltip("Close (Esc)")
-                .on_click(() => closeOverlay(p.overlay))
-                .child("✕"),
-            ),
-          ),
+          .when(Boolean(p.overlay), (el) => el.child(this.windowControls(t, p.overlay))),
       )
-      .when(Boolean(this.error), (el) =>
+      .when(!min && Boolean(this.error), (el) =>
         el.child(
           div()
             .mx(18)
@@ -1104,26 +1280,26 @@ export default class TokenmaxxMod extends View {
             .child(this.error),
         ),
       )
-      .when(this.editingPrompt, (el) => el.child(this.renderPromptEditor(t, actionButton)))
-      .when(!this.editingPrompt && cards.length > 0, (el) =>
-        el.child(h_flex().px(18).pb(14).gap(10).items_stretch().children(cards)),
-      )
-      .when(!this.editingPrompt && cards.length === 0 && Boolean(verdictNote), (el) =>
-        el.child(div().px(18).pb(12).text_size(12.5).text_color(t.muted).child(verdictNote)),
-      )
-      .when(!this.editingPrompt, (el) => el.child(
+      .when(!min && this.editingPrompt, (el) => el.child(this.renderPromptEditor(t, actionButton).on_mouse_down("left", stopPress)))
+      .when(!min && !this.editingPrompt, (el) => el.child(
+        // One scroll region: summary, legend, login cards and drawer scroll together, between
+        // the fixed header above and the key-hint footer below.
         v_flex()
-          .id("tm-list")
+          .id("tm-scroll")
           .flex_1()
           .min_h(0)
           .px(18)
           .pt(12)
           .pb(14)
-          .gap(12)
+          .gap(10)
           .border_t(1)
           .border_color(t.border)
+          .track_scroll(this.scroll)
+          .on_mouse_down("left", stopPress)
           .overflow_y_scrollbar()
-          .children(logins.map((login) => this.renderLogin(t, login, nowMs)))
+          .when(hasSummary, (el) => el.child(summary))
+          .child(this.renderLegend(t))
+          .children(rows)
           .when(Boolean(snapshot) && logins.length === 0 && !this.loading, (el) =>
             el.child(
               div()
@@ -1131,9 +1307,7 @@ export default class TokenmaxxMod extends View {
                 .child("No quota windows found. Run `ccstat quota` in a terminal to check providers."),
             ),
           )
-          .when(Boolean(noDataLine), (el) =>
-            el.child(div().text_size(11.5).text_color(t.dim).child(noDataLine)),
-          )
+          .when(Boolean(drawer), (el) => el.child(this.renderNoDataDrawer(t, drawer)))
           .when(errors.length > 0, (el) =>
             el.children(
               errors.map((err) =>
@@ -1142,7 +1316,7 @@ export default class TokenmaxxMod extends View {
             ),
           ),
       ))
-      .child(
+      .when(!min, (el) => el.child(
         h_flex()
           .px(18)
           .py(7)
@@ -1158,7 +1332,62 @@ export default class TokenmaxxMod extends View {
               .child(this.editingPrompt ? "Esc close the editor" : "R refresh · C copy kickoff prompt · Esc close"),
           )
           .when(this.copied, (el) => el.child(div().text_color(t.ansi2).child("Kickoff prompt copied"))),
-      );
+      ));
+  }
+
+  // Where the title bar drags from: a press here isn't stopped, so Herdr moves the window,
+  // as it does from any free title bar space.
+  grip(t) {
+    const column = () => v_flex().gap(3).children([0, 1, 2].map(() => div().size(2).rounded(1).bg(t.dim)));
+    return h_flex()
+      .id("tm-grip")
+      .h(26)
+      .w(12)
+      .flex_none()
+      .items_center()
+      .justify_center()
+      .gap(3)
+      .cursor_move()
+      .tooltip("Drag to move")
+      .child(column())
+      .child(column());
+  }
+
+  // Expand or restore, minimize or restore, close: the window's own buttons.
+  windowControls(t, overlay) {
+    const state = this.windowState();
+    const control = (id, icon, label, onClick) =>
+      h_flex()
+        .id(id)
+        .flex_none()
+        .size(26)
+        .items_center()
+        .justify_center()
+        .rounded(6)
+        .text_color(t.dim)
+        .cursor_pointer()
+        .hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .tooltip(label)
+        .accessibility_label(label)
+        .on_mouse_down("left", stopPress)
+        .on_click(onClick)
+        .child(svg(`mods/tokenmaxx/${icon}.svg`).size(14));
+    const expanded = state === "expanded" || (state === "min" && props()?.restoreState === "expanded");
+    return h_flex()
+      .flex_none()
+      .gap(2)
+      .ml(4)
+      .child(
+        expanded
+          ? control("tm-restore", "restore", "Restore size", () => this.setWindowState("normal"))
+          : control("tm-expand", "expand", "Expand", () => this.setWindowState("expanded")),
+      )
+      .child(
+        state === "min"
+          ? control("tm-unminimize", "unminimize", "Show the budget", () => this.setWindowState(props()?.restoreState ?? "normal"))
+          : control("tm-minimize", "minimize", "Minimize to the title bar", () => this.setWindowState("min")),
+      )
+      .child(control("tm-close", "close", "Close (Esc)", () => closeOverlay(overlay)));
   }
 
   renderPromptDialog(t) {

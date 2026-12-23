@@ -458,6 +458,7 @@ mod tests {
                 account_order: None,
                 upstream_provider: None,
                 account_key: None,
+                reset_credits: None,
                 pacing: PacingMetrics {
                     time_elapsed_pct: Some(90.0),
                     time_remaining_pct: Some(10.0),

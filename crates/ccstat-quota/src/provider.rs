@@ -1,6 +1,6 @@
 //! Quota provider trait and raw provider response model.
 
-use crate::types::{ProviderQuotaError, QuotaProviderKind};
+use crate::types::{ProviderQuotaError, QuotaProviderKind, ResetCredits};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
@@ -23,6 +23,9 @@ pub struct RawQuotaBucket {
     /// Stable non-secret account identity (see [`crate::account`]).
     #[serde(default)]
     pub account_key: Option<String>,
+    /// Saved rate-limit resets for the account (OMP logins only).
+    #[serde(default)]
+    pub reset_credits: Option<ResetCredits>,
     pub source: String,
     pub observed_at: DateTime<Utc>,
 }

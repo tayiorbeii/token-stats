@@ -790,6 +790,7 @@ fn parse_codex_wham_usage_json(
             observed_at: now,
             upstream_provider: None,
             account_key: None,
+            reset_credits: None,
         });
     }
 

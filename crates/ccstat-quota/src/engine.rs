@@ -174,6 +174,7 @@ impl QuotaEngine {
                     account_order: None,
                     upstream_provider: raw.upstream_provider,
                     account_key: raw.account_key,
+                    reset_credits: raw.reset_credits,
                     source: raw.source,
                     fetched_at: raw.observed_at,
                     pacing,
@@ -319,6 +320,7 @@ mod tests {
                 observed_at: self.resets_at - Duration::hours(1),
                 upstream_provider: None,
                 account_key: None,
+                reset_credits: None,
             }])
         }
     }
@@ -392,6 +394,7 @@ mod tests {
                         self.org,
                         Some("me@x.io"),
                     ),
+                    reset_credits: None,
                 })
                 .collect())
         }

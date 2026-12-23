@@ -371,6 +371,7 @@ mod tests {
             account_order: None,
             upstream_provider: None,
             account_key: None,
+            reset_credits: None,
             pacing,
         }
     }
@@ -521,6 +522,7 @@ mod tests {
                 account_order: None,
                 upstream_provider: None,
                 account_key: None,
+                reset_credits: None,
                 pacing,
             }
         };

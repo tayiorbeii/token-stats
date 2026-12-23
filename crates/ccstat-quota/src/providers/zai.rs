@@ -423,6 +423,7 @@ pub fn parse_zai_quota_json(
             observed_at: now,
             upstream_provider: None,
             account_key: None,
+            reset_credits: None,
         });
     }
 

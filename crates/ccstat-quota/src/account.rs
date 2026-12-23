@@ -252,6 +252,7 @@ mod tests {
             account_order: None,
             upstream_provider: None,
             account_key: key.map(str::to_string),
+            reset_credits: None,
             source: "t".into(),
             fetched_at: Utc::now(),
             pacing: PacingMetrics {

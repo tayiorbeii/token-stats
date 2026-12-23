@@ -11,9 +11,9 @@
 use crate::account::{account_key_from_account, account_key_from_org};
 use crate::config::OmpQuotaConfig;
 use crate::provider::{QuotaProvider, RawQuotaBucket};
-use crate::types::{ProviderQuotaError, QuotaProviderKind, format_window_label};
+use crate::types::{ProviderQuotaError, QuotaProviderKind, ResetCredits, format_window_label};
 use async_trait::async_trait;
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, TimeZone, Timelike, Utc};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::collections::{HashMap, HashSet};
@@ -428,6 +428,35 @@ struct OmpReport {
     metadata: Option<OmpMetadata>,
     #[serde(default)]
     limits: Vec<OmpLimit>,
+    #[serde(default, rename = "resetCredits")]
+    reset_credits: Option<OmpResetCredits>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OmpResetCredits {
+    #[serde(default)]
+    available_count: Option<u32>,
+    #[serde(default)]
+    redeemable_count: Option<u32>,
+    #[serde(default)]
+    credits: Vec<OmpResetCredit>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OmpResetCredit {
+    #[serde(default)]
+    status: Option<String>,
+    /// Anthropic reports redeemability explicitly; Codex only reports `status`.
+    #[serde(default)]
+    usable: Option<bool>,
+    #[serde(default)]
+    remaining_count: Option<u32>,
+    #[serde(default)]
+    clears: Vec<String>,
+    #[serde(default)]
+    expires_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -570,6 +599,10 @@ pub fn parse_omp_usage_json(
         };
         let metadata = report.metadata.unwrap_or_default();
         let suffix = credential_suffix(metadata.credential_id.as_deref(), ordinal);
+        let reset_credits = report
+            .reset_credits
+            .as_ref()
+            .and_then(|rc| normalize_reset_credits(rc, &upstream, now));
         let account = format!("{upstream}-{suffix}");
         let email = metadata.email.as_deref();
         let account_key = metadata
@@ -730,6 +763,7 @@ pub fn parse_omp_usage_json(
                 plan_type: plan_type.clone(),
                 upstream_provider: None,
                 account_key: account_key.clone(),
+                reset_credits: reset_credits.clone(),
                 source: OMP_SOURCE.to_string(),
                 observed_at: now,
             });
@@ -856,6 +890,73 @@ fn escape_controls(s: &str) -> String {
             }
         })
         .collect()
+}
+
+/// Normalize one report's `resetCredits` into the shared `reset_credits` shape.
+///
+/// Anthropic flags each credit with `usable`/`remainingCount`/`clears`; Codex only gives a
+/// `status`. Returns `None` when the account holds no saved credits.
+fn normalize_reset_credits(
+    rc: &OmpResetCredits,
+    upstream: &str,
+    now: DateTime<Utc>,
+) -> Option<ResetCredits> {
+    let saved = rc.available_count.unwrap_or(rc.credits.len() as u32);
+    if saved == 0 {
+        return None;
+    }
+    let usable_credits: Vec<&OmpResetCredit> = rc
+        .credits
+        .iter()
+        .filter(|c| match c.usable {
+            Some(u) => u,
+            None => {
+                c.status
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("available"))
+                    && c.expires_at.is_none_or(|e| e > now)
+            }
+        })
+        .collect();
+    let usable = rc.redeemable_count.unwrap_or_else(|| {
+        if rc.credits.is_empty() {
+            saved
+        } else {
+            usable_credits
+                .iter()
+                .map(|c| c.remaining_count.unwrap_or(1))
+                .sum()
+        }
+    });
+    let expires_at = usable_credits
+        .iter()
+        .filter_map(|c| c.expires_at)
+        .min()
+        .and_then(|e| e.with_nanosecond(0));
+
+    let prefix = format!("{upstream}:");
+    let mut clears: Vec<String> = Vec::new();
+    for raw in usable_credits.iter().flat_map(|c| c.clears.iter()) {
+        let label = raw
+            .strip_prefix(&prefix)
+            .unwrap_or(raw)
+            .split(':')
+            .next()
+            .unwrap_or_default();
+        let is_window = label.len() > 1
+            && label.ends_with(['m', 'h', 'd'])
+            && label[..label.len() - 1].bytes().all(|b| b.is_ascii_digit());
+        if is_window && !clears.iter().any(|c| c == label) {
+            clears.push(label.to_string());
+        }
+    }
+
+    Some(ResetCredits {
+        usable,
+        saved,
+        expires_at,
+        clears,
+    })
 }
 
 fn non_empty(s: Option<&str>) -> Option<String> {
@@ -1973,5 +2074,82 @@ mod tests {
             std::fs::canonicalize(resolved).unwrap(),
             std::fs::canonicalize("Cargo.toml").unwrap()
         );
+    }
+
+    fn reset_report(provider: &str, credential_id: u32, reset_credits: &str) -> String {
+        format!(
+            r#"{{"reports":[{{"provider":"{provider}","metadata":{{"credentialId":{credential_id},"planType":"pro"}},
+            "limits":[{{"id":"{provider}:5h","window":{{"id":"5h","durationMs":18000000,"resetsAt":1797926400000}},
+            "amount":{{"usedFraction":0.1,"unit":"percent"}}}},
+            {{"id":"{provider}:7d","window":{{"id":"7d","durationMs":604800000,"resetsAt":1797926400000}},
+            "amount":{{"usedFraction":0.2,"unit":"percent"}}}}],
+            "resetCredits":{reset_credits}}}]}}"#
+        )
+    }
+
+    fn fixed_now() -> DateTime<Utc> {
+        Utc.timestamp_millis_opt(1_797_700_000_000)
+            .single()
+            .unwrap()
+    }
+
+    #[test]
+    fn codex_style_reset_credits_map_to_every_bucket() {
+        let json = reset_report(
+            "openai-codex",
+            91,
+            r#"{"availableCount":1,"credits":[
+              {"grantedAt":"2026-11-26T06:25:42.581932Z","expiresAt":"2026-12-26T06:25:42.581932Z","status":"available"},
+              {"grantedAt":"2026-10-01T06:25:42Z","expiresAt":"2026-11-01T06:25:42Z","status":"expired"}]}"#,
+        );
+        let buckets = parse_omp_usage_json(&json, fixed_now()).unwrap();
+        assert_eq!(buckets.len(), 2);
+        for b in &buckets {
+            let rc = b.reset_credits.as_ref().expect("reset credits");
+            assert_eq!(rc.usable, 1);
+            assert_eq!(rc.saved, 1);
+            assert_eq!(
+                rc.expires_at.unwrap().to_rfc3339(),
+                "2026-12-26T06:25:42+00:00"
+            );
+            assert!(rc.clears.is_empty());
+        }
+    }
+
+    #[test]
+    fn anthropic_style_reset_credits_use_usable_credit_and_normalize_clears() {
+        let json = reset_report(
+            "anthropic",
+            98,
+            r#"{"availableCount":4,"redeemableCount":1,"nextCreditId":"full-reset-2612","eligible":true,"credits":[
+              {"id":"full-reset-2612","remainingCount":1,"usable":true,
+               "clears":["anthropic:5h","anthropic:7d","anthropic:7d:fable","anthropic:reset:seven_day_cowork"],
+               "expiresAt":"2026-12-25T07:59:00.000Z","status":"available"},
+              {"id":"launch-fable","remainingCount":1,"usable":false,
+               "clears":["anthropic:5h","anthropic:7d:fable"],
+               "expiresAt":"2026-12-24T07:59:00.000Z","status":"unavailable"}]}"#,
+        );
+        let buckets = parse_omp_usage_json(&json, fixed_now()).unwrap();
+        assert_eq!(buckets.len(), 2);
+        let rc = buckets[0].reset_credits.as_ref().unwrap();
+        assert_eq!(buckets[0].reset_credits, buckets[1].reset_credits);
+        assert_eq!((rc.usable, rc.saved), (1, 4));
+        assert_eq!(rc.clears, vec!["5h".to_string(), "7d".to_string()]);
+        assert_eq!(
+            rc.expires_at.unwrap().to_rfc3339(),
+            "2026-12-25T07:59:00+00:00"
+        );
+        let out = serde_json::to_value(rc).unwrap();
+        assert_eq!(out["expires_at"], "2026-12-25T07:59:00Z");
+    }
+
+    #[test]
+    fn reports_without_saved_resets_have_no_reset_credits() {
+        for rc in ["null", r#"{"availableCount":0,"credits":[]}"#] {
+            let json = reset_report("anthropic", 98, rc);
+            let buckets = parse_omp_usage_json(&json, fixed_now()).unwrap();
+            assert!(!buckets.is_empty());
+            assert!(buckets.iter().all(|b| b.reset_credits.is_none()));
+        }
     }
 }

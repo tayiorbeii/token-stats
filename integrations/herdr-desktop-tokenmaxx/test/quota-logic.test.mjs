@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   alertDeliveryPlan,
+  budgetWindow,
   buildKickoffPrompt,
   classifySummary,
   evaluateDesktopAlerts,
@@ -92,13 +93,33 @@ function sampleRawSnapshot(generatedAt = "2026-12-11T08:00:00Z") {
 test("mod.json and install script structure are valid", () => {
   const modJson = JSON.parse(fs.readFileSync(path.join(MOD_ROOT, "mod.json"), "utf8"));
   assert.equal(modJson.place, "none");
-  assert.equal(modJson.overlay.kind, "dialog");
+  assert.equal(modJson.overlay.kind, "window");
+  assert.equal(modJson.overlay.key, budgetWindow({}).key, "the palette and the card open the same window");
   assert.ok(Array.isArray(modJson.palette));
   assert.ok(modJson.palette.some((p) => p.command === "mod.open"));
   assert.ok(modJson.palette.some((p) => p.command === "tokenmaxx.refresh"));
 
   const installStat = fs.statSync(path.join(MOD_ROOT, "install.sh"));
   assert.notEqual(installStat.mode & 0o111, 0, "install.sh must be executable");
+});
+
+test("budgetWindow reopens one window in place; minimize keeps the width restore returns to", () => {
+  const target = { machine: "linux-box", ccstatBin: "/opt/ccstat" };
+  const normal = budgetWindow(target);
+  const expanded = budgetWindow(target, "expanded");
+  assert.equal(normal.key, expanded.key);
+  assert.ok(expanded.width > normal.width && expanded.height > normal.height);
+  assert.deepEqual(normal.props, { view: "overlay", ccstatBin: "/opt/ccstat", machine: "linux-box", windowState: "normal" });
+
+  const minFromExpanded = budgetWindow(target, "min", "expanded");
+  assert.equal(minFromExpanded.width, expanded.width);
+  assert.ok(minFromExpanded.height < 80);
+  assert.equal(minFromExpanded.props.restoreState, "expanded");
+  assert.equal(budgetWindow(target, "min").width, normal.width);
+
+  // Unknown states fall back to normal; a raw bad machine passes through for the window to reject.
+  assert.equal(budgetWindow(target, "toString").props.windowState, "normal");
+  assert.equal(budgetWindow({ machine: 42 }).props.machine, 42);
 });
 
 test("parseQuotaSnapshot sorts by urgency, tracks staleness, and recalculates reset seconds", () => {

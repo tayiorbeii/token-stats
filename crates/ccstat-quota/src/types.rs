@@ -156,6 +156,23 @@ pub struct PacingMetrics {
     pub suggested_action: SuggestedAction,
 }
 
+/// Saved rate-limit resets ("reset credits") an OMP login holds, shared by every bucket of that account.
+///
+/// Informational only: nothing in ccstat ever spends a credit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResetCredits {
+    /// Credits redeemable right now.
+    pub usable: u32,
+    /// Total saved credits, including ones not usable yet.
+    pub saved: u32,
+    /// Earliest expiry among the usable credits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<DateTime<Utc>>,
+    /// Window labels a reset clears, normalized to bucket `window_label` values.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clears: Vec<String>,
+}
+
 /// Normalized quota bucket for a single provider, account/pool, and reset window.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuotaBucket {
@@ -193,6 +210,9 @@ pub struct QuotaBucket {
     /// Stable non-secret identity (`org:<12 hex>` / `acct:<12 hex>`) used for dedupe and config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_key: Option<String>,
+    /// Saved rate-limit resets for the account (OMP logins only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_credits: Option<ResetCredits>,
     pub source: String,
     pub fetched_at: DateTime<Utc>,
     pub pacing: PacingMetrics,
